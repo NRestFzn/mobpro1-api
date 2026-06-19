@@ -2,6 +2,34 @@ const express = require('express');
 const cors = require('cors');
 const supabase = require('./supabaseClient');
 const yup = require('yup');
+const multer = require('multer');
+
+// Configure multer for memory storage
+const upload = multer({ storage: multer.memoryStorage() });
+
+// Helper to upload image to Supabase Storage
+const uploadImageToSupabase = async (file) => {
+  if (!file) return null;
+  // Replace spaces with underscores and add timestamp to avoid collisions
+  const safeName = file.originalname.replace(/\s+/g, '_');
+  const fileName = `${Date.now()}_${safeName}`;
+  
+  const { data, error } = await supabase.storage
+    .from('todo-images')
+    .upload(fileName, file.buffer, {
+      contentType: file.mimetype,
+    });
+    
+  if (error) {
+    throw new Error(`Image upload failed: ${error.message}`);
+  }
+  
+  const { data: publicUrlData } = supabase.storage
+    .from('todo-images')
+    .getPublicUrl(fileName);
+    
+  return publicUrlData.publicUrl;
+};
 
 const todoSchema = yup.object({
   title: yup.string().required('Title is required'),
@@ -70,12 +98,17 @@ app.get('/api/todos/:id', async (req, res) => {
 });
 
 // 4. Create new todo for the user
-app.post('/api/todos', async (req, res) => {
+app.post('/api/todos', upload.single('image'), async (req, res) => {
   try {
     const validatedData = await todoSchema.validate(req.body, {
       abortEarly: false,
     });
     const {title, description, status, statuscolor} = validatedData;
+
+    let image_url = null;
+    if (req.file) {
+      image_url = await uploadImageToSupabase(req.file);
+    }
 
     const {data, error} = await supabase
       .from('todo')
@@ -84,6 +117,7 @@ app.post('/api/todos', async (req, res) => {
         description, 
         status, 
         statuscolor, 
+        image_url,
         isdeleted: false,
         user_email: req.userEmail
       }])
@@ -101,7 +135,7 @@ app.post('/api/todos', async (req, res) => {
 });
 
 // 5. Update existing todo
-app.put('/api/todos/:id', async (req, res) => {
+app.put('/api/todos/:id', upload.single('image'), async (req, res) => {
   const {id} = req.params;
 
   try {
@@ -110,9 +144,15 @@ app.put('/api/todos/:id', async (req, res) => {
     });
     const {title, description, status, statuscolor} = validatedData;
 
+    const updatePayload = {title, description, status, statuscolor};
+    
+    if (req.file) {
+      updatePayload.image_url = await uploadImageToSupabase(req.file);
+    }
+
     const {data, error} = await supabase
       .from('todo')
-      .update({title, description, status, statuscolor})
+      .update(updatePayload)
       .eq('id', id)
       .eq('user_email', req.userEmail)
       .select()
