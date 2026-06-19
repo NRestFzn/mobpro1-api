@@ -16,11 +16,24 @@ const PORT = process.env.PORT || 8000;
 app.use(cors());
 app.use(express.json());
 
-// 1. Get all active todos (isdeleted = false)
+// Middleware to extract user_email from Authorization header
+const checkAuth = (req, res, next) => {
+  const userEmail = req.headers.authorization;
+  if (!userEmail) {
+    return res.status(401).json({ error: 'Authorization header is required (user_email)' });
+  }
+  req.userEmail = userEmail;
+  next();
+};
+
+app.use(checkAuth);
+
+// 1. Get all active todos (isdeleted = false) for the user
 app.get('/api/todos', async (req, res) => {
   const {data, error} = await supabase
     .from('todo')
     .select('*')
+    .eq('user_email', req.userEmail)
     .eq('isdeleted', false)
     .order('id', {ascending: false});
 
@@ -28,11 +41,12 @@ app.get('/api/todos', async (req, res) => {
   res.json({data});
 });
 
-// 2. Get all deleted todos (isdeleted = true)
+// 2. Get all deleted todos (isdeleted = true) for the user
 app.get('/api/todos/deleted', async (req, res) => {
   const {data, error} = await supabase
     .from('todo')
     .select('*')
+    .eq('user_email', req.userEmail)
     .eq('isdeleted', true)
     .order('id', {ascending: false});
 
@@ -40,13 +54,14 @@ app.get('/api/todos/deleted', async (req, res) => {
   res.json({data});
 });
 
-// 3. Get single todo by id
+// 3. Get single todo by id for the user
 app.get('/api/todos/:id', async (req, res) => {
   const {id} = req.params;
   const {data, error} = await supabase
     .from('todo')
     .select('*')
     .eq('id', id)
+    .eq('user_email', req.userEmail)
     .single();
 
   if (error) return res.status(500).json({error: error.message});
@@ -54,7 +69,7 @@ app.get('/api/todos/:id', async (req, res) => {
   res.json({data});
 });
 
-// 4. Create new todo
+// 4. Create new todo for the user
 app.post('/api/todos', async (req, res) => {
   try {
     const validatedData = await todoSchema.validate(req.body, {
@@ -64,7 +79,14 @@ app.post('/api/todos', async (req, res) => {
 
     const {data, error} = await supabase
       .from('todo')
-      .insert([{title, description, status, statuscolor, isdeleted: false}])
+      .insert([{
+        title, 
+        description, 
+        status, 
+        statuscolor, 
+        isdeleted: false,
+        user_email: req.userEmail
+      }])
       .select()
       .single();
 
@@ -92,6 +114,7 @@ app.put('/api/todos/:id', async (req, res) => {
       .from('todo')
       .update({title, description, status, statuscolor})
       .eq('id', id)
+      .eq('user_email', req.userEmail)
       .select()
       .single();
 
@@ -113,6 +136,7 @@ app.patch('/api/todos/:id/soft-delete', async (req, res) => {
     .from('todo')
     .update({isdeleted: true})
     .eq('id', id)
+    .eq('user_email', req.userEmail)
     .select()
     .single();
 
@@ -128,6 +152,7 @@ app.patch('/api/todos/:id/restore', async (req, res) => {
     .from('todo')
     .update({isdeleted: false})
     .eq('id', id)
+    .eq('user_email', req.userEmail)
     .select()
     .single();
 
@@ -139,7 +164,11 @@ app.patch('/api/todos/:id/restore', async (req, res) => {
 app.delete('/api/todos/:id', async (req, res) => {
   const {id} = req.params;
 
-  const {error} = await supabase.from('todo').delete().eq('id', id);
+  const {error} = await supabase
+    .from('todo')
+    .delete()
+    .eq('id', id)
+    .eq('user_email', req.userEmail);
 
   if (error) return res.status(500).json({error: error.message});
   res.status(204).send();
